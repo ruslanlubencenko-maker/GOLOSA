@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Голосование</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --card-bg: #1e1e1e;
+            --card-selected-bg: #2c2c2c;
+            --text-main: #ffffff;
+            --btn-default: #e0e0e0;
+            --btn-selected: #757575;
+        }
+        body {
+            margin: 0; padding: 0;
+            background-color: var(--bg-color);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            color: var(--text-main);
+            display: flex; flex-direction: column; align-items: center;
+            min-height: 100vh;
+        }
+        .view-container {
+            width: 100%; max-width: 480px;
+            padding: 15px 15px 100px 15px;
+            box-sizing: border-box;
+            display: flex; flex-direction: column;
+        }
+        h2 { text-align: center; text-transform: uppercase; font-weight: 800; margin: 20px 0; font-size: 22px; }
+        .participants-list { display: flex; flex-direction: column; gap: 15px; }
+        .participant-card {
+            background-color: var(--card-bg);
+            border-radius: 20px; padding: 16px;
+            display: flex; align-items: center; cursor: pointer;
+            border: 3px solid transparent; transition: all 0.2s ease;
+            position: relative; box-sizing: border-box;
+        }
+        .participant-number {
+            position: absolute; top: 12px; left: 12px;
+            font-size: 12px; font-weight: bold; color: #000;
+            background: #fff; width: 22px; height: 22px;
+            border-radius: 50%; display: flex; align-items: center; justify-content: center; z-index: 2;
+        }
+        .participant-photo {
+            width: 85px; height: 85px; border-radius: 14px;
+            object-fit: cover; margin-right: 15px; background-color: #333; flex-shrink: 0;
+        }
+        .participant-info { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; overflow: hidden; }
+        .participant-name {
+            font-size: clamp(13px, 4vw, 17px); font-weight: 800; text-transform: uppercase;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .select-btn {
+            background-color: var(--btn-default); color: #000; border: none;
+            border-radius: 20px; padding: 10px 0; width: 100%;
+            font-size: 13px; font-weight: 800; text-transform: uppercase; text-align: center;
+        }
+        .participant-card.selected { background-color: var(--card-selected-bg); border-color: #fff; }
+        .participant-card.selected .select-btn { background-color: var(--btn-selected); color: #fff; }
+        
+        .viewer-footer {
+            position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
+            width: 100%; max-width: 480px; background-color: rgba(18, 18, 18, 0.95);
+            backdrop-filter: blur(10px); padding: 15px 20px; box-sizing: border-box;
+            display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #333; z-index: 100;
+        }
+        .selected-counter { font-size: 16px; font-weight: 800; text-transform: uppercase; }
+        .send-btn {
+            background-color: #fff; color: #000; border: none; border-radius: 25px;
+            padding: 12px 28px; font-size: 15px; font-weight: 800; text-transform: uppercase; cursor: pointer;
+        }
+        .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        .already-voted-screen {
+            text-align: center; padding: 60px 20px; display: flex; flex-direction: column; align-items: center; gap: 20px;
+        }
+        .already-voted-screen h2 { font-size: 26px; color: #4caf50; }
+        .already-voted-screen p { color: #aaa; font-size: 16px; line-height: 1.5; }
+    </style>
+</head>
+<body>
+
+    <div class="view-container" id="mainContainer">
+        <h2>ВЫБЕРИ ЛУЧШИХ!</h2>
+        <div class="participants-list" id="viewerList">Загрузка участников...</div>
+        
+        <div class="viewer-footer" id="viewerFooter">
+            <div class="selected-counter">ВЫБРАНО: <span id="countDisplay">0</span>/2</div>
+            <button class="send-btn" id="sendBtn" disabled onclick="sendVotes()">ОТПРАВИТЬ</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, collection, getDocs, doc, runTransaction, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAMCHkZq93kbkJ1y1ZVMojBJ8OcgU-fDXc",
+            authDomain: "blackcomedyvotes.firebaseapp.com",
+            projectId: "blackcomedyvotes",
+            storageBucket: "blackcomedyvotes.firebasestorage.app",
+            messagingSenderId: "172176880195",
+            appId: "1:172176880195:web:f4469bfc7425555a21daf6"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        let participants = [];
+        let selectedIds = new Set();
+        const maxSelections = 2;
+
+        const VOTE_STORAGE_KEY = 'has_voted_black_comedy_v2';
+
+        function checkHasVoted() {
+            return localStorage.getItem(VOTE_STORAGE_KEY) === 'true';
+        }
+
+        async function init() {
+            if (checkHasVoted()) {
+                showAlreadyVotedScreen();
+            }
+            startRealtimeListener();
+        }
+
+        function showAlreadyVotedScreen() {
+            const container = document.getElementById('mainContainer');
+            container.innerHTML = `
+                <div class="already-voted-screen">
+                    <h2>СПАСИБО ЗА ГОЛОС!</h2>
+                    <p>Ваш голос успешно принят. Повторное голосование с этого устройства невозможно.</p>
+                    <a href="results.html" style="margin-top: 20px; background: #fff; color: #000; text-decoration: none; padding: 12px 25px; border-radius: 20px; font-weight: bold; text-transform: uppercase;">Смотреть итоги в реальном времени</a>
+                </div>
+            `;
+        }
+
+        // Слушаем базу в реальном времени: если админ сбросил голоса (все голоса = 0), автоматически сбрасываем локалсторидж у зрителя!
+        function startRealtimeListener() {
+            onSnapshot(collection(db, "participants"), (querySnapshot) => {
+                participants = [];
+                let totalCurrentVotes = 0;
+
+                querySnapshot.forEach((docSnap) => {
+                    const data = docSnap.data();
+                    participants.push({ id: docSnap.id, ...data });
+                    totalCurrentVotes += (data.votes || 0);
+                });
+
+                // Сортируем участников по порядку (order)
+                participants.sort((a, b) => (a.order || 0) - (b.order || 0));
+
+                // Если в админке нажали сброс (сумма всех голосов стала 0), то автоматически сбрасываем заглушку у зрителя
+                if (totalCurrentVotes === 0 && checkHasVoted()) {
+                    localStorage.removeItem(VOTE_STORAGE_KEY);
+                    window.location.reload();
+                    return;
+                }
+
+                if (!checkHasVoted()) {
+                    renderViewer();
+                }
+            });
+        }
+
+        function renderViewer() {
+            const container = document.getElementById('viewerList');
+            if (!container) return;
+            container.innerHTML = '';
+            
+            if(participants.length === 0) {
+                container.innerHTML = '<div style="text-align:center; color:#888;">Нет участников</div>';
+                return;
+            }
+            participants.forEach((p, index) => {
+                const card = document.createElement('div');
+                card.className = `participant-card ${selectedIds.has(p.id) ? 'selected' : ''}`;
+                card.innerHTML = `
+                    <div class="participant-number">${index + 1}</div>
+                    <img src="${p.photo}" class="participant-photo">
+                    <div class="participant-info">
+                        <div class="participant-name">${p.name}</div>
+                        <button class="select-btn">${selectedIds.has(p.id) ? 'Выбрано' : 'Выбрать'}</button>
+                    </div>
+                `;
+                card.onclick = () => toggleSelect(p.id);
+                container.appendChild(card);
+            });
+            const counterEl = document.getElementById('countDisplay');
+            const sendBtnEl = document.getElementById('sendBtn');
+            if(counterEl) counterEl.textContent = selectedIds.size;
+            if(sendBtnEl) sendBtnEl.disabled = selectedIds.size === 0;
+        }
+
+        function toggleSelect(id) {
+            if (selectedIds.has(id)) {
+                selectedIds.delete(id);
+            } else {
+                if (selectedIds.size < maxSelections) selectedIds.add(id);
+            }
+            renderViewer();
+        }
+
+        window.sendVotes = async function() {
+            if (selectedIds.size === 0) return;
+            const btn = document.getElementById('sendBtn');
+            btn.disabled = true;
+            btn.textContent = 'ОТПРАВКА...';
+
+            try {
+                for (let id of selectedIds) {
+                    const ref = doc(db, "participants", id);
+                    await runTransaction(db, async (transaction) => {
+                        const sfDoc = await transaction.get(ref);
+                        if (!sfDoc.exists()) throw "Document does not exist!";
+                        const newVotes = (sfDoc.data().votes || 0) + 1;
+                        transaction.update(ref, { votes: newVotes });
+                    });
+                }
+
+                localStorage.setItem(VOTE_STORAGE_KEY, 'true');
+                showAlreadyVotedScreen();
+            } catch (e) {
+                console.error(e);
+                alert('Ошибка отправки голоса');
+                btn.disabled = false;
+                btn.textContent = 'ОТПРАВИТЬ';
+            }
+        }
+
+        init();
+    </script>
+</body>
+</html>

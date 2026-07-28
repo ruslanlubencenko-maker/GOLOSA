@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Админ-панель Шоу</title>
+    <style>
+        body { margin: 0; background-color: #121212; font-family: sans-serif; color: #fff; padding: 20px; }
+        .container { max-width: 800px; margin: 0 auto; }
+        h2 { text-align: center; text-transform: uppercase; }
+        .admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        max-width: 600px {
+            .admin-grid { grid-template-columns: 1fr; }
+        }
+        .card { background: #1e1e1e; padding: 20px; border-radius: 16px; margin-bottom: 20px; }
+        input { width: 100%; padding: 12px; margin-bottom: 15px; background: #121212; border: 1px solid #333; border-radius: 8px; color: #fff; box-sizing: border-box; }
+        button.action-btn { width: 100%; background: #2e7d32; color: #fff; border: none; padding: 12px; font-weight: bold; border-radius: 8px; cursor: pointer; }
+        button.reset-btn { width: 100%; background: #c62828; color: #fff; border: none; padding: 14px; font-weight: bold; border-radius: 8px; cursor: pointer; text-transform: uppercase; }
+        .list-item { display: flex; align-items: center; justify-content: space-between; background: #121212; padding: 10px; border-radius: 8px; margin-bottom: 10px; gap: 10px; }
+        .item-info { display: flex; align-items: center; gap: 10px; flex: 1; overflow: hidden; }
+        .item-controls { display: flex; gap: 5px; }
+        .ctrl-btn { background: #333; color: #fff; border: none; padding: 6px 10px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        .ctrl-btn:hover { background: #555; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>Панель администратора</h2>
+
+        <div class="card" style="border: 2px solid #c62828;">
+            <h3>Управление голосованием</h3>
+            <p style="color: #aaa; font-size: 14px; margin-bottom: 15px;">Нажмите эту кнопку перед началом нового голосования. Она обнулит все голоса участников и разрешит зрителям голосовать заново.</p>
+            <button class="reset-btn" onclick="resetVotingSession()">Сбросить голоса и запустить заново</button>
+        </div>
+
+        <div class="admin-grid">
+            <div class="card">
+                <h3>Добавить участника</h3>
+                <input type="text" id="newName" placeholder="Имя или Дуэт">
+                <input type="text" id="newPhoto" placeholder="Ссылка на фото (URL)">
+                <button class="action-btn" onclick="addParticipant()">Добавить в базу</button>
+            </div>
+            <div class="card">
+                <h3>Порядок и участники</h3>
+                <div id="adminListContainer" style="max-height: 350px; overflow-y:auto;">Загрузка...</div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, collection, getDocs, addDoc, deleteDoc, updateDoc, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAMCHkZq93kbkJ1y1ZVMojBJ8OcgU-fDXc",
+            authDomain: "blackcomedyvotes.firebaseapp.com",
+            projectId: "blackcomedyvotes",
+            storageBucket: "blackcomedyvotes.firebasestorage.app",
+            messagingSenderId: "172176880195",
+            appId: "1:172176880195:web:f4469bfc7425555a21daf6"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        
+        let cachedParticipants = [];
+
+        async function loadAdminList() {
+            const container = document.getElementById('adminListContainer');
+            container.innerHTML = '';
+            try {
+                const querySnapshot = await getDocs(collection(db, "participants"));
+                cachedParticipants = [];
+                querySnapshot.forEach((docSnap) => {
+                    cachedParticipants.push({ id:docSnap.id, ...docSnap.data() });
+                });
+
+                // Сортируем по полю order (если оно есть), иначе по дефолту
+                cachedParticipants.sort((a, b) => (a.order || 0) - (b.order || 0));
+
+                if (cachedParticipants.length === 0) {
+                    container.innerHTML = '<div style="color:#888; text-align:center; padding:10px;">Список пуст</div>';
+                    return;
+                }
+
+                cachedParticipants.forEach((p, index) => {
+                    const row = document.createElement('div');
+                    row.className = 'list-item';
+                    row.innerHTML = `
+                        <div class="item-info">
+                            <img src="${p.photo}" style="width:30px; height:30px; border-radius:6px; object-fit:cover; flex-shrink:0;">
+                            <span style="font-size:13px; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${index+1}. ${p.name} (${p.votes || 0})</span>
+                        </div>
+                        <div class="item-controls">
+                            <button class="ctrl-btn" onclick="moveItem('${p.id}', 'up')" ${index === 0 ? 'disabled style="opacity:0.3"' : ''}>⬆️</button>
+                            <button class="ctrl-btn" onclick="moveItem('${p.id}', 'down')" ${index === cachedParticipants.length - 1 ? 'disabled style="opacity:0.3"' : ''}>⬇️</button>
+                            <button onclick="deleteParticipant('${p.id}')" style="background:#c62828; color:#fff; border:none; padding:6px 10px; border-radius:4px; cursor:pointer;">X</button>
+                        </div>
+                    `;
+                    container.appendChild(row);
+                });
+            } catch (err) {
+                console.error(err);
+                container.innerHTML = '<div style="color:#ff6b6b; text-align:center;">Ошибка загрузки базы</div>';
+            }
+        }
+
+        window.addParticipant = async function() {
+            const name = document.getElementById('newName').value;
+            const photo = document.getElementById('newPhoto').value;
+            if(!name) return alert('Введите имя!');
+            
+            try {
+                await addDoc(collection(db, "participants"), {
+                    name: name,
+                    photo: photo || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=300&h=300&auto=format&fit=crop',
+                    votes: 0,
+                    order: cachedParticipants.length // ставим в самый конец
+                });
+                document.getElementById('newName').value = '';
+                document.getElementById('newPhoto').value = '';
+                loadAdminList();
+            } catch (e) {
+                console.error(e);
+                alert('Ошибка при добавлении в базу');
+            }
+        }
+
+        // Функция изменения порядка (перемещение вверх/вниз)
+        window.moveItem = async function(id, direction) {
+            const index = cachedParticipants.findIndex(p => p.id === id);
+            if (index === -1) return;
+            const targetIndex = direction === 'up' ? index - 1 : index + 1;
+            if (targetIndex < 0 || targetIndex >= cachedParticipants.length) return;
+
+            // Меняем местами значения order у текущего и соседнего элемента
+            const currentItem = cachedParticipants[index];
+            const targetItem = cachedParticipants[targetIndex];
+
+            const tempOrder = currentItem.order !== undefined ? currentItem.order : index;
+            const targetOrder = targetItem.order !== undefined ? targetItem.order : targetIndex;
+
+            try {
+                await updateDoc(doc(db, "participants", currentItem.id), { order: targetOrder });
+                await updateDoc(doc(db, "participants", targetItem.id), { order: tempOrder });
+                loadAdminList();
+            } catch (e) {
+                console.error(e);
+                alert('Ошибка при изменении порядка');
+            }
+        }
+
+        window.deleteParticipant = async function(id) {
+            if(confirm('Точно удалить участника?')) {
+                try {
+                    await deleteDoc(doc(db, "participants", id));
+                    loadAdminList();
+                } catch (e) {
+                    console.error(e);
+                    alert('Ошибка при удалении');
+                }
+            }
+        }
+
+        // Полный сброс сессии голосования
+        window.resetVotingSession = async function() {
+            if(confirm('ВНИМАНИЕ! Это обнулит все голоса всех участников в базе данных. Вы уверены?')) {
+                try {
+                    const querySnapshot = await getDocs(collection(db, "participants"));
+                    for (const docSnap of querySnapshot.docs) {
+                        await updateDoc(doc(db, "participants", docSnap.id), { votes: 0 });
+                    }
+                    alert('Голосование успешно сброшено! Теперь зрители смогут проголосовать заново.');
+                    loadAdminList();
+                } catch (e) {
+                    console.error(e);
+                    alert('Ошибка при сбросе голосования');
+                }
+            }
+        }
+
+        loadAdminList();
+    </script>
+</body>
+</html>
